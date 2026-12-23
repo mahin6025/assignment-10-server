@@ -6,6 +6,9 @@ import userRoutes from "./module/user/route.js";
 import orderRoutes from "./module/order/route.js";
 import reviewRoutes from "./module/review/route.js";
 import wishlistRoutes from "./module/wishlist/route.js";
+import categoryRoutes from "./module/category/route.js";
+import statsRoutes from "./module/stats/route.js";
+import transactionRoutes from "./module/transaction/route.js";
 
 const app = express();
 
@@ -32,6 +35,9 @@ app.use("/users", userRoutes);
 app.use("/orders", orderRoutes);
 app.use("/reviews", reviewRoutes);
 app.use("/wishlists", wishlistRoutes);
+app.use("/categories", categoryRoutes);
+app.use("/stats", statsRoutes);
+app.use("/transactions", transactionRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ message: "Route not found" });

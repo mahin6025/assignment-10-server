@@ -1,12 +1,33 @@
 import { ObjectId } from "mongodb";
-import { getPendingSellersFromDB, updateUserApprovalInDB } from "./model.js";
+import {
+  getAllUsersFromDB,
+  getPendingSellersFromDB,
+  getAllSellersFromDB,
+  updateUserApprovalInDB,
+  setUserBanStatusInDB,
+  promoteUserToSellerInDB,
+} from "./model.js";
 import { getDB } from "../../config/db.js";
 
 function isValidId(id) {
   return /^[0-9a-fA-F]{24}$/.test(id);
 }
 
-// 1. Pending Sellers List (Admin)
+// 1. Admin: সব ইউজার লোড করা (search সহ)
+export async function getAllUsers(req, res) {
+  try {
+    const search = req.query.search || "";
+    const users = await getAllUsersFromDB(search);
+    return res.status(200).json({ success: true, data: users });
+  } catch (error) {
+    return res.status(500).json({
+      message: "Failed to load users",
+      error: error.message,
+    });
+  }
+}
+
+// 2. Admin: Pending Sellers List
 export async function getPendingSellers(req, res) {
   try {
     const users = await getPendingSellersFromDB();
@@ -19,7 +40,21 @@ export async function getPendingSellers(req, res) {
   }
 }
 
-// 2. Approve Seller (Admin)
+// 3. Admin: সব সেলার লোড করা (status filter: pending | approved | rejected | all)
+export async function getAllSellers(req, res) {
+  try {
+    const status = req.query.status || "all";
+    const sellers = await getAllSellersFromDB(status);
+    return res.status(200).json({ success: true, data: sellers });
+  } catch (error) {
+    return res.status(500).json({
+      message: "Failed to load sellers",
+      error: error.message,
+    });
+  }
+}
+
+// 4. Admin: Approve Seller
 export async function approveSeller(req, res) {
   try {
     const { id } = req.params;
@@ -27,19 +62,7 @@ export async function approveSeller(req, res) {
       return res.status(400).json({ message: "Invalid user ID" });
     }
 
-    const db = getDB();
-    const result = await db.collection("user").updateOne(
-      { _id: new ObjectId(id) },
-      {
-        $set: {
-          role: "sell",
-          approvalStatus: "approved",
-          sellerApplicationStatus: "approved",
-          updatedAt: new Date(),
-        },
-      }
-    );
-
+    const result = await updateUserApprovalInDB(id, "approved");
     if (result.matchedCount === 0) {
       return res.status(404).json({ message: "User not found" });
     }
@@ -56,7 +79,7 @@ export async function approveSeller(req, res) {
   }
 }
 
-// 3. Reject Seller (Admin)
+// 5. Admin: Reject Seller
 export async function rejectSeller(req, res) {
   try {
     const { id } = req.params;
@@ -64,18 +87,7 @@ export async function rejectSeller(req, res) {
       return res.status(400).json({ message: "Invalid user ID" });
     }
 
-    const db = getDB();
-    const result = await db.collection("user").updateOne(
-      { _id: new ObjectId(id) },
-      {
-        $set: {
-          approvalStatus: "rejected",
-          sellerApplicationStatus: "rejected",
-          updatedAt: new Date(),
-        },
-      }
-    );
-
+    const result = await updateUserApprovalInDB(id, "rejected");
     if (result.matchedCount === 0) {
       return res.status(404).json({ message: "User not found" });
     }
@@ -92,7 +104,82 @@ export async function rejectSeller(req, res) {
   }
 }
 
-// 4. Buyer submits Become a Seller application
+// 6. Admin: Ban User
+export async function banUser(req, res) {
+  try {
+    const { id } = req.params;
+    if (!isValidId(id)) {
+      return res.status(400).json({ message: "Invalid user ID" });
+    }
+
+    const result = await setUserBanStatusInDB(id, true);
+    if (result.matchedCount === 0) {
+      return res.status(404).json({ message: "User not found" });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "User banned successfully",
+    });
+  } catch (error) {
+    return res.status(500).json({
+      message: "Failed to ban user",
+      error: error.message,
+    });
+  }
+}
+
+// 7. Admin: Unban User
+export async function unbanUser(req, res) {
+  try {
+    const { id } = req.params;
+    if (!isValidId(id)) {
+      return res.status(400).json({ message: "Invalid user ID" });
+    }
+
+    const result = await setUserBanStatusInDB(id, false);
+    if (result.matchedCount === 0) {
+      return res.status(404).json({ message: "User not found" });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "User unbanned successfully",
+    });
+  } catch (error) {
+    return res.status(500).json({
+      message: "Failed to unban user",
+      error: error.message,
+    });
+  }
+}
+
+// 8. Admin: Promote Buyer to Seller
+export async function promoteToSeller(req, res) {
+  try {
+    const { id } = req.params;
+    if (!isValidId(id)) {
+      return res.status(400).json({ message: "Invalid user ID" });
+    }
+
+    const result = await promoteUserToSellerInDB(id);
+    if (result.matchedCount === 0) {
+      return res.status(404).json({ message: "User not found" });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "User promoted to seller",
+    });
+  } catch (error) {
+    return res.status(500).json({
+      message: "Failed to promote user",
+      error: error.message,
+    });
+  }
+}
+
+// 9. Buyer: Become a Seller Application
 export async function becomeSeller(req, res) {
   try {
     const userId = req.user.sub || req.user.id;
@@ -114,7 +201,7 @@ export async function becomeSeller(req, res) {
       return res.status(404).json({ message: "User not found" });
     }
 
-    if (user.role === "sell" || user.role === "admin") {
+    if (user.role === "seller" || user.role === "admin") {
       return res.status(400).json({ message: "You are already a seller" });
     }
 
