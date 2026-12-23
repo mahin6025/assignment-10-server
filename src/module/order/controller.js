@@ -8,7 +8,6 @@ import {
   markOrderShippedInDB,
   markOrderDeliveredInDB,
   refundOrderInDB,
-  markListingSoldInDB,
 } from "./model.js";
 import { getDB } from "../../config/db.js";
 
@@ -16,10 +15,12 @@ function isValidId(id) {
   return /^[0-9a-fA-F]{24}$/.test(String(id));
 }
 
-// 1. Buyer: Order Create করা (Buy Now / Mock Payment)
+// 1. Buyer: Order Create (Buy Now / Mock Payment) — Stock সহ
 export async function createOrder(req, res) {
   try {
-    const { listingId } = req.body || {};
+    const { listingId, quantity: rawQty } = req.body || {};
+    const buyQty = Math.max(1, Math.floor(Number(rawQty) || 1));
+
     if (!isValidId(listingId)) {
       return res.status(400).json({ message: "Valid listingId is required" });
     }
@@ -33,8 +34,22 @@ export async function createOrder(req, res) {
       return res.status(404).json({ message: "Listing not found" });
     }
 
-    if (product.status === "sold") {
-      return res.status(400).json({ message: "This item is already sold" });
+    // পুরোনো প্রোডাক্টে quantity না থাকলে 1 ধরে নেওয়া
+    const currentQty =
+      typeof product.quantity === "number"
+        ? product.quantity
+        : product.status === "sold"
+        ? 0
+        : 1;
+
+    if (product.status === "sold" || currentQty <= 0) {
+      return res.status(400).json({ message: "This item is out of stock" });
+    }
+
+    if (buyQty > currentQty) {
+      return res.status(400).json({
+        message: `Only ${currentQty} item(s) left in stock`,
+      });
     }
 
     const requesterId = String(req.user.sub || req.user.id || "");
@@ -45,7 +60,23 @@ export async function createOrder(req, res) {
     }
 
     const now = new Date();
+    const remainingQty = currentQty - buyQty;
+
+    // ✅ Stock কমানো এবং ০ হলে status: "sold"
+    await db.collection("products").updateOne(
+      { _id: new ObjectId(listingId) },
+      {
+        $set: {
+          quantity: remainingQty,
+          status: remainingQty <= 0 ? "sold" : product.status || "active",
+          updatedAt: now,
+        },
+      }
+    );
+
     const orderNumber = `ORD-${Date.now().toString().slice(-6)}`;
+    const unitPrice = Number(product.price || 0);
+    const totalAmount = unitPrice * buyQty;
 
     const orderData = {
       orderNumber,
@@ -53,19 +84,20 @@ export async function createOrder(req, res) {
       listingSnapshot: {
         title: product.title || product.name || "Untitled Listing",
         description: product.description || "",
-        price: Number(product.price || 0),
+        price: unitPrice,
         image: product.image || product.imageUrl || "/banner.png",
         category: product.category || "General",
         condition: product.condition || "Used",
         location: product.location || "",
       },
+      quantity: buyQty,
       buyerId: requesterId,
       buyerName: req.user.name || "",
       buyerEmail: req.user.email || "",
       sellerId: String(product.sellerId || ""),
       sellerName: product.sellerName || "",
       sellerEmail: product.sellerEmail || "",
-      amount: Number(product.price || 0),
+      amount: totalAmount,
       paymentMethod: "mock",
       paymentStatus: "paid",
       orderStatus: "placed",
@@ -76,9 +108,6 @@ export async function createOrder(req, res) {
     };
 
     const result = await createOrderInDB(orderData);
-
-    // Listing-কে sold মার্ক করা
-    await markListingSoldInDB(listingId);
 
     // Mock Transaction তৈরি
     const transactionId = `TXN-${Date.now().toString().slice(-6)}`;
@@ -92,7 +121,7 @@ export async function createOrder(req, res) {
       sellerId: orderData.sellerId,
       sellerName: orderData.sellerName,
       sellerEmail: orderData.sellerEmail,
-      amount: orderData.amount,
+      amount: totalAmount,
       method: "mock",
       status: "success",
       createdAt: now,
@@ -228,7 +257,7 @@ export async function markShipped(req, res) {
   }
 }
 
-// 7. Buyer: Order Delivered মার্ক করা
+// 7. Buyer / Seller / Admin: Order Delivered মার্ক করা
 export async function markDelivered(req, res) {
   try {
     const { id } = req.params;
@@ -242,9 +271,14 @@ export async function markDelivered(req, res) {
     }
 
     const requesterId = String(req.user.sub || req.user.id || "");
-    if (String(order.buyerId) !== requesterId) {
+    const isBuyer = String(order.buyerId) === requesterId;
+    const isSeller = String(order.sellerId) === requesterId;
+    const isAdmin = req.user.role === "admin";
+
+    if (!isBuyer && !isSeller && !isAdmin) {
       return res.status(403).json({
-        message: "Only the buyer can mark this order as delivered",
+        message:
+          "Only the buyer, seller, or admin can mark this order as delivered",
       });
     }
 
@@ -268,7 +302,7 @@ export async function markDelivered(req, res) {
   }
 }
 
-// 8. Admin: Order Refund করা
+// 8. Admin: Order Refund (স্টক ফেরতসহ)
 export async function refundOrder(req, res) {
   try {
     const { id } = req.params;
@@ -288,6 +322,35 @@ export async function refundOrder(req, res) {
     }
 
     await refundOrderInDB(id);
+
+    // ✅ Refund হলে স্টক ফেরত বাড়ানো
+    if (order.listingId && isValidId(order.listingId)) {
+      const restoreQty = Math.max(1, Number(order.quantity || 1));
+      const db = getDB();
+      const product = await db
+        .collection("products")
+        .findOne({ _id: new ObjectId(order.listingId) });
+
+      if (product) {
+        const currentQty =
+          typeof product.quantity === "number" ? product.quantity : 0;
+        const newQty = currentQty + restoreQty;
+
+        await db.collection("products").updateOne(
+          { _id: new ObjectId(order.listingId) },
+          {
+            $set: {
+              quantity: newQty,
+              status:
+                product.status === "sold" && newQty > 0
+                  ? "active"
+                  : product.status,
+              updatedAt: new Date(),
+            },
+          }
+        );
+      }
+    }
 
     // Transaction-এও refunded স্ট্যাটাস সেট করা
     await getDB()

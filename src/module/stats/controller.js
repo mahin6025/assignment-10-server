@@ -27,8 +27,12 @@ export async function getAdminStats(req, res) {
           { sellerApplicationStatus: "pending" },
         ],
       }),
-      db.collection("products").countDocuments(),
-      db.collection("products").countDocuments({ status: "active" }),
+      // Soft-deleted বাদে মোট লিস্টিং
+      db.collection("products").countDocuments({ status: { $ne: "deleted" } }),
+      // Approved + পুরোনো Active
+      db.collection("products").countDocuments({
+        status: { $in: ["approved", "active"] },
+      }),
       db.collection("products").countDocuments({ status: "pending" }),
       db.collection("products").countDocuments({ status: "sold" }),
       db.collection("orders").countDocuments(),
@@ -61,6 +65,7 @@ export async function getAdminStats(req, res) {
       db
         .collection("products")
         .aggregate([
+          { $match: { status: { $ne: "deleted" } } },
           {
             $group: {
               _id: { $dateToString: { format: "%Y-%m", date: "$createdAt" } },
@@ -116,8 +121,16 @@ export async function getSellerStats(req, res) {
       revenueAgg,
       recentOrders,
     ] = await Promise.all([
-      db.collection("products").countDocuments({ sellerId }),
-      db.collection("products").countDocuments({ sellerId, status: "active" }),
+      // Soft-deleted বাদে Seller-এর মোট লিস্টিং
+      db.collection("products").countDocuments({
+        sellerId,
+        status: { $ne: "deleted" },
+      }),
+      // Approved + পুরোনো Active
+      db.collection("products").countDocuments({
+        sellerId,
+        status: { $in: ["approved", "active"] },
+      }),
       db.collection("products").countDocuments({ sellerId, status: "pending" }),
       db.collection("products").countDocuments({ sellerId, status: "sold" }),
       db.collection("orders").countDocuments({ sellerId }),

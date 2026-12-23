@@ -5,9 +5,13 @@ function productCollection() {
   return getDB().collection("products");
 }
 
-// পুরোনো প্রোডাক্টে status না থাকলেও যেন পাবলিক লিস্টে দেখা যায়
+// পাবলিক লিস্টে শুধু approved / active / পুরোনো status-বিহীন দেখাবে
+// (pending, rejected, sold, deleted বাদ)
 const PUBLIC_ACTIVE_FILTER = {
-  $or: [{ status: "active" }, { status: { $exists: false } }],
+  $or: [
+    { status: { $in: ["approved", "active"] } },
+    { status: { $exists: false } },
+  ],
 };
 
 // 1. Create Product
@@ -15,7 +19,7 @@ export function createProductInDB(productData) {
   return productCollection().insertOne(productData);
 }
 
-// 2. Public Listing (শুধু active বা পুরোনো status-বিহীন প্রোডাক্ট)
+// 2. Public Listing (শুধু approved / active বা পুরোনো status-বিহীন প্রোডাক্ট)
 export function getActiveProductsFromDB() {
   return productCollection()
     .find(PUBLIC_ACTIVE_FILTER)
@@ -28,15 +32,18 @@ export function getAllProductsFromDB() {
   return getActiveProductsFromDB();
 }
 
-// 3. Admin Listing (সব প্রোডাক্ট — pending, active, rejected, sold)
+// 3. Admin Listing (সব প্রোডাক্ট — pending, approved, active, rejected, sold, deleted)
 export function getAllProductsAdminFromDB() {
   return productCollection().find().sort({ createdAt: -1 }).toArray();
 }
 
-// 4. Seller-এর নিজের সব লিস্টিং
+// 4. Seller-এর নিজের সব লিস্টিং (soft-deleted বাদে)
 export function getSellerProductsFromDB(sellerId) {
   return productCollection()
-    .find({ sellerId: String(sellerId) })
+    .find({
+      sellerId: String(sellerId),
+      status: { $ne: "deleted" },
+    })
     .sort({ createdAt: -1 })
     .toArray();
 }
@@ -54,7 +61,7 @@ export function updateProductInDB(id, updateData) {
   );
 }
 
-// 7. Delete Product
+// 7. Hard Delete Product (দরকার হলে ভবিষ্যতে ব্যবহারের জন্য রাখা হলো)
 export function deleteProductFromDB(id) {
   return productCollection().deleteOne({ _id: new ObjectId(id) });
 }
@@ -67,7 +74,7 @@ export function incrementProductViewsInDB(id) {
   );
 }
 
-// 9. Update Status (Admin Approve / Reject / Sold)
+// 9. Update Status (Admin Approve / Reject / Sold / Deleted)
 export function updateProductStatusInDB(id, status) {
   return productCollection().updateOne(
     { _id: new ObjectId(id) },
@@ -83,7 +90,12 @@ export function toggleProductFeaturedInDB(id, featured) {
   );
 }
 
-// 11. Admin Stats-এর জন্য কাউন্ট হেল্পার
+// 11. Admin Stats-এর জন্য কাউন্ট হেল্পার (নির্দিষ্ট স্ট্যাটাস)
 export function countProductsByStatusFromDB(status) {
   return productCollection().countDocuments({ status });
+}
+
+// 12. Admin Stats-এর জন্য Active (approved + active + legacy) কাউন্ট
+export function countActiveProductsFromDB() {
+  return productCollection().countDocuments(PUBLIC_ACTIVE_FILTER);
 }

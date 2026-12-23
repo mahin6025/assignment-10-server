@@ -5,7 +5,6 @@ import {
   getSellerProductsFromDB,
   getProductByIdFromDB,
   updateProductInDB,
-  deleteProductFromDB,
   incrementProductViewsInDB,
   updateProductStatusInDB,
   toggleProductFeaturedInDB,
@@ -13,6 +12,16 @@ import {
 
 function isValidProductId(id) {
   return /^[0-9a-fA-F]{24}$/.test(id);
+}
+
+// পুরোনো প্রোডাক্টে quantity না থাকলে ডিফল্ট ভ্যালু দেওয়ার হেল্পার
+function normalizeQuantity(product) {
+  if (!product) return product;
+  if (typeof product.quantity === "number") return product;
+  return {
+    ...product,
+    quantity: product.status === "sold" ? 0 : 1,
+  };
 }
 
 // 1. Create Product (Seller/Admin)
@@ -32,12 +41,18 @@ export async function createProduct(req, res) {
 
     const { _id, createdAt, updatedAt, ...rest } = req.body;
 
+    // Quantity ভ্যালিডেশন
+    const parsedQty = Number(rest.quantity);
+    const quantity =
+      Number.isFinite(parsedQty) && parsedQty > 0 ? Math.floor(parsedQty) : 1;
+
     const productData = {
       ...rest,
+      quantity,
       sellerId: requesterId,
       sellerName: req.user.name || "",
       sellerEmail: req.user.email || "",
-      status: isAdmin ? "active" : "pending",
+      status: isAdmin ? "approved" : "pending", // Admin বানালে সরাসরি approved
       featured: false,
       views: 0,
       createdAt: new Date(),
@@ -58,12 +73,13 @@ export async function createProduct(req, res) {
   }
 }
 
-// 2. Public Listing (শুধু active বা পুরোনো status-বিহীন)
+// 2. Public Listing (approved / active / পুরোনো status-বিহীন)
 export async function getAllProducts(req, res) {
   try {
     const products = await getAllProductsFromDB();
+    const normalized = products.map(normalizeQuantity);
     // Frontend compatibility: raw array
-    return res.status(200).json(products);
+    return res.status(200).json(normalized);
   } catch (error) {
     return res.status(500).json({
       message: "Failed to fetch products",
@@ -76,7 +92,8 @@ export async function getAllProducts(req, res) {
 export async function getAllProductsAdmin(req, res) {
   try {
     const products = await getAllProductsAdminFromDB();
-    return res.status(200).json({ success: true, data: products });
+    const normalized = products.map(normalizeQuantity);
+    return res.status(200).json({ success: true, data: normalized });
   } catch (error) {
     return res.status(500).json({
       message: "Failed to fetch products",
@@ -90,7 +107,8 @@ export async function getMyProducts(req, res) {
   try {
     const sellerId = String(req.user.sub || req.user.id || "");
     const products = await getSellerProductsFromDB(sellerId);
-    return res.status(200).json({ success: true, data: products });
+    const normalized = products.map(normalizeQuantity);
+    return res.status(200).json({ success: true, data: normalized });
   } catch (error) {
     return res.status(500).json({
       message: "Failed to fetch seller products",
@@ -114,9 +132,11 @@ export async function getProductById(req, res) {
 
     await incrementProductViewsInDB(id);
 
+    const normalized = normalizeQuantity(product);
+
     // Raw product (frontend compatibility)
     return res.status(200).json({
-      ...product,
+      ...normalized,
       views: (product.views || 0) + 1,
     });
   } catch (error) {
@@ -161,6 +181,26 @@ export async function updateProduct(req, res) {
       });
     }
 
+    // Quantity আপডেট ও স্ট্যাটাস অটো-অ্যাডজাস্টমেন্ট
+    if (updateData.quantity !== undefined) {
+      const parsedQty = Number(updateData.quantity);
+      if (!Number.isFinite(parsedQty) || parsedQty < 0) {
+        return res.status(400).json({
+          message: "Quantity must be a non-negative number",
+        });
+      }
+      updateData.quantity = Math.floor(parsedQty);
+
+      const isApprovedOrActive =
+        product.status === "approved" || product.status === "active";
+
+      if (updateData.quantity === 0 && isApprovedOrActive) {
+        updateData.status = "sold";
+      } else if (updateData.quantity > 0 && product.status === "sold") {
+        updateData.status = "approved";
+      }
+    }
+
     updateData.updatedAt = new Date();
 
     const result = await updateProductInDB(id, updateData);
@@ -178,7 +218,7 @@ export async function updateProduct(req, res) {
   }
 }
 
-// 7. Delete Product (Owner Seller অথবা Admin)
+// 7. Delete Product (Owner Seller অথবা Admin) — Soft Delete
 export async function deleteProduct(req, res) {
   try {
     const { id } = req.params;
@@ -200,11 +240,13 @@ export async function deleteProduct(req, res) {
       });
     }
 
-    await deleteProductFromDB(id);
+    // ✅ Hard delete-এর বদলে Soft Delete
+    await updateProductStatusInDB(id, "deleted");
 
     return res.status(200).json({
       success: true,
       message: "Product deleted successfully",
+      status: "deleted",
     });
   } catch (error) {
     return res.status(500).json({
@@ -222,7 +264,15 @@ export async function approveProduct(req, res) {
       return res.status(400).json({ message: "Invalid Product ID" });
     }
 
-    const result = await updateProductStatusInDB(id, "active");
+    const product = await getProductByIdFromDB(id);
+    if (!product) {
+      return res.status(404).json({ message: "Product not found" });
+    }
+
+    const normalized = normalizeQuantity(product);
+    const targetStatus = normalized.quantity > 0 ? "approved" : "sold";
+
+    const result = await updateProductStatusInDB(id, targetStatus);
     if (result.matchedCount === 0) {
       return res.status(404).json({ message: "Product not found" });
     }
@@ -230,6 +280,7 @@ export async function approveProduct(req, res) {
     return res.status(200).json({
       success: true,
       message: "Product approved",
+      status: targetStatus,
     });
   } catch (error) {
     return res.status(500).json({
