@@ -9,16 +9,23 @@ import {
   unbanUser,
   promoteToSeller,
   becomeSeller,
+  updateSellerProfile,
 } from "./controller.js";
 import { verifyToken } from "../../middleware/verifyToken.js";
 import { verifyAdmin } from "../../middleware/verifyAdmin.js";
+import { verifySeller } from "../../middleware/verifySeller.js";
 
 const router = express.Router();
 
+// ================= BUYER / SELLER ROUTES =================
 // Buyer: Become a Seller application
 router.post("/become-seller", verifyToken, becomeSeller);
 
-// Admin: Manage Users & Sellers (static routes আগে বসানো হয়েছে)
+// Seller: নিজের প্রোফাইল ও বিজনেস ইনফো আপডেট
+router.patch("/seller-profile", verifyToken, verifySeller, updateSellerProfile);
+
+// ================= ADMIN ROUTES =================
+// Static routes আগে বসাতে হবে যাতে /:id-এর সাথে কনফ্লিক্ট না হয়
 router.get("/", verifyToken, verifyAdmin, getAllUsers);
 router.get("/pending-sellers", verifyToken, verifyAdmin, getPendingSellers);
 router.get("/sellers", verifyToken, verifyAdmin, getAllSellers);

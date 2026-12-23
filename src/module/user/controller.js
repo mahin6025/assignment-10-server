@@ -6,11 +6,12 @@ import {
   updateUserApprovalInDB,
   setUserBanStatusInDB,
   promoteUserToSellerInDB,
+  updateSellerProfileInDB,
 } from "./model.js";
 import { getDB } from "../../config/db.js";
 
 function isValidId(id) {
-  return /^[0-9a-fA-F]{24}$/.test(id);
+  return /^[0-9a-fA-F]{24}$/.test(String(id));
 }
 
 // 1. Admin: সব ইউজার লোড করা (search সহ)
@@ -182,7 +183,7 @@ export async function promoteToSeller(req, res) {
 // 9. Buyer: Become a Seller Application
 export async function becomeSeller(req, res) {
   try {
-    const userId = req.user.sub || req.user.id;
+    const userId = String(req.user.sub || req.user.id || "");
     const { businessName, businessDescription, contactInfo, address } =
       req.body || {};
 
@@ -236,6 +237,50 @@ export async function becomeSeller(req, res) {
   } catch (error) {
     return res.status(500).json({
       message: "Failed to submit application",
+      error: error.message,
+    });
+  }
+}
+
+// 10. Seller: নিজের প্রোফাইল ও বিজনেস ইনফো আপডেট
+export async function updateSellerProfile(req, res) {
+  try {
+    const userId = String(req.user.sub || req.user.id || "");
+    const {
+      name,
+      image,
+      businessName,
+      businessDescription,
+      contactInfo,
+      phone,
+      address,
+    } = req.body || {};
+
+    const updateFields = { updatedAt: new Date() };
+
+    if (name !== undefined) updateFields.name = name.trim();
+    if (image !== undefined) updateFields.image = image.trim();
+    if (businessName !== undefined)
+      updateFields.businessName = businessName.trim();
+    if (businessDescription !== undefined)
+      updateFields.businessDescription = businessDescription.trim();
+    if (contactInfo !== undefined)
+      updateFields.contactInfo = contactInfo.trim();
+    if (phone !== undefined) updateFields.phone = phone.trim();
+    if (address !== undefined) updateFields.address = address.trim();
+
+    const result = await updateSellerProfileInDB(userId, updateFields);
+    if (result.matchedCount === 0) {
+      return res.status(404).json({ message: "User not found" });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Seller profile updated successfully",
+    });
+  } catch (error) {
+    return res.status(500).json({
+      message: "Failed to update seller profile",
       error: error.message,
     });
   }

@@ -136,3 +136,11 @@ export function promoteUserToSellerInDB(id) {
     }
   );
 }
+
+// 7. Seller: নিজের প্রোফাইল / বিজনেস ইনফো আপডেট করা
+export function updateSellerProfileInDB(userId, updateFields) {
+  return userCollection().updateOne(
+    { _id: new ObjectId(userId) },
+    { $set: updateFields }
+  );
+}

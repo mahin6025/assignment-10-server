@@ -5,7 +5,7 @@ export function verifySeller(req, res, next) {
 
   // Seller অথবা Admin — দুজনেই প্রোডাক্ট ম্যানেজ করতে পারবে
   const hasSellerRole =
-    req.user.role === "sell" || req.user.role === "admin";
+    req.user.role === "seller" || req.user.role === "admin";
 
   if (!hasSellerRole) {
     return res.status(403).json({
