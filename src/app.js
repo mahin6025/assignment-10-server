@@ -2,9 +2,12 @@ import express from "express";
 import cors from "cors";
 import { databaseMiddleware } from "./middleware/databaseMiddleware.js";
 import productRoutes from "./module/product/route.js";
+import userRoutes from "./module/user/route.js";
+
 
 const app = express();
 
+app.use("/users", userRoutes);
 app.use(cors());
 app.use(express.json());
 
