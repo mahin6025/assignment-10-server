@@ -10,6 +10,25 @@ import categoryRoutes from "./module/category/route.js";
 import statsRoutes from "./module/stats/route.js";
 import transactionRoutes from "./module/transaction/route.js";
 
+const allowedOrigins = [
+  "https://assignment-10-client-psi.vercel.app",
+  "http://localhost:3000",
+];
+
+app.use(
+  cors({
+    origin: function (origin, callback) {
+      if (!origin || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error("Not allowed by CORS"));
+    },
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+  })
+);
+
 const app = express();
 
 app.use(
