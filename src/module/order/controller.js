@@ -18,6 +18,14 @@ function isValidId(id) {
 // 1. Buyer: Order Create (Stripe-confirmed বা Mock Payment) — Stock সহ
 export async function createOrder(req, res) {
   try {
+    // ✅ শুধু Buyer রোলই অর্ডার করতে পারবে
+    const userRole = String(req.user.role || "buyer").toLowerCase();
+    if (userRole !== "buyer") {
+      return res.status(403).json({
+        message: "Only buyer accounts can place orders",
+      });
+    }
+
     const {
       listingId,
       quantity: rawQty,
@@ -57,15 +65,23 @@ export async function createOrder(req, res) {
       return res.status(404).json({ message: "Listing not found" });
     }
 
+    // ✅ শুধু approved / active প্রোডাক্টই কেনা যাবে
+    const productStatus = (product.status || "approved").toLowerCase();
+    if (!["approved", "active"].includes(productStatus)) {
+      return res.status(400).json({
+        message: "This listing is not available for purchase",
+      });
+    }
+
     // পুরোনো প্রোডাক্টে quantity না থাকলে 1 ধরে নেওয়া
     const currentQty =
       typeof product.quantity === "number"
         ? product.quantity
-        : product.status === "sold"
+        : productStatus === "sold"
         ? 0
         : 1;
 
-    if (product.status === "sold" || currentQty <= 0) {
+    if (productStatus === "sold" || currentQty <= 0) {
       return res.status(400).json({ message: "This item is out of stock" });
     }
 

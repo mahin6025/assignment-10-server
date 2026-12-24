@@ -202,7 +202,12 @@ export async function becomeSeller(req, res) {
       return res.status(404).json({ message: "User not found" });
     }
 
-    if (user.role === "seller" || user.role === "admin") {
+    // ✅ legacy "sell" + নতুন "seller" দুটোই চেক
+    if (
+      user.role === "seller" ||
+      user.role === "sell" ||
+      user.role === "admin"
+    ) {
       return res.status(400).json({ message: "You are already a seller" });
     }
 
@@ -281,6 +286,45 @@ export async function updateSellerProfile(req, res) {
   } catch (error) {
     return res.status(500).json({
       message: "Failed to update seller profile",
+      error: error.message,
+    });
+  }
+}
+
+// 11. Admin: নিজের প্রোফাইল আপডেট (নতুন যোগ করা)
+export async function updateAdminProfile(req, res) {
+  try {
+    const userId = String(req.user.sub || req.user.id || "");
+    const { name, image, phone, address } = req.body || {};
+
+    const updateFields = { updatedAt: new Date() };
+
+    if (name !== undefined && typeof name === "string")
+      updateFields.name = name.trim();
+    if (image !== undefined && typeof image === "string")
+      updateFields.image = image.trim();
+    if (phone !== undefined && typeof phone === "string")
+      updateFields.phone = phone.trim();
+    if (address !== undefined && typeof address === "string")
+      updateFields.address = address.trim();
+
+    // শুধু updatedAt ছাড়া আর কিছু না থাকলে আটকে দাও
+    if (Object.keys(updateFields).length === 1) {
+      return res.status(400).json({ message: "No fields to update" });
+    }
+
+    const result = await updateSellerProfileInDB(userId, updateFields);
+    if (result.matchedCount === 0) {
+      return res.status(404).json({ message: "User not found" });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Admin profile updated successfully",
+    });
+  } catch (error) {
+    return res.status(500).json({
+      message: "Failed to update admin profile",
       error: error.message,
     });
   }
