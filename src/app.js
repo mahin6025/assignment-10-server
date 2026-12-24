@@ -10,30 +10,33 @@ import categoryRoutes from "./module/category/route.js";
 import statsRoutes from "./module/stats/route.js";
 import transactionRoutes from "./module/transaction/route.js";
 
-const allowedOrigins = [
-  "https://assignment-10-client-psi.vercel.app",
-  "http://localhost:3000",
-];
+const app = express();
 
+// ✅ Allowlist: localhost + Vercel Frontend (env + hardcoded fallback)
+const normalizeOrigin = (url) => (url ? url.trim().replace(/\/+$/, "") : "");
+
+const allowedOrigins = [
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
+  "https://assignment-10-client-psi.vercel.app",
+  normalizeOrigin(process.env.CLIENT_URL),
+].filter(Boolean);
+
+// ✅ CORS Configuration — সবার আগে, একবারই
 app.use(
   cors({
     origin: function (origin, callback) {
-      if (!origin || allowedOrigins.includes(origin)) {
+      // Postman/curl বা same-origin রিকোয়েস্টে origin থাকে না
+      if (!origin) return callback(null, true);
+
+      const cleanOrigin = origin.trim().replace(/\/+$/, "");
+
+      if (allowedOrigins.includes(cleanOrigin)) {
         return callback(null, true);
       }
-      return callback(new Error("Not allowed by CORS"));
+
+      return callback(new Error(`Not allowed by CORS: ${origin}`));
     },
-    credentials: true,
-    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization"],
-  })
-);
-
-const app = express();
-
-app.use(
-  cors({
-    origin: process.env.CLIENT_URL,
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],
@@ -58,12 +61,19 @@ app.use("/categories", categoryRoutes);
 app.use("/stats", statsRoutes);
 app.use("/transactions", transactionRoutes);
 
+// 404 Handler
 app.use((req, res) => {
   res.status(404).json({ message: "Route not found" });
 });
 
+// Global Error Handler
 app.use((err, req, res, next) => {
   console.error("Server error:", err.message);
+
+  if (err.message?.startsWith("Not allowed by CORS")) {
+    return res.status(403).json({ message: err.message });
+  }
+
   res.status(err.status || 500).json({
     message: err.message || "Internal server error",
   });
