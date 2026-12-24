@@ -15,10 +15,16 @@ function isValidId(id) {
   return /^[0-9a-fA-F]{24}$/.test(String(id));
 }
 
-// 1. Buyer: Order Create (Buy Now / Mock Payment) — Stock সহ
+// 1. Buyer: Order Create (Stripe-confirmed বা Mock Payment) — Stock সহ
 export async function createOrder(req, res) {
   try {
-    const { listingId, quantity: rawQty } = req.body || {};
+    const {
+      listingId,
+      quantity: rawQty,
+      stripeSessionId,
+      customer,
+    } = req.body || {};
+
     const buyQty = Math.max(1, Math.floor(Number(rawQty) || 1));
 
     if (!isValidId(listingId)) {
@@ -26,6 +32,23 @@ export async function createOrder(req, res) {
     }
 
     const db = getDB();
+
+    // ✅ Idempotency: একই Stripe session-এ একবারই অর্ডার হবে
+    if (stripeSessionId) {
+      const existing = await db
+        .collection("orders")
+        .findOne({ stripeSessionId: String(stripeSessionId) });
+
+      if (existing) {
+        return res.status(200).json({
+          success: true,
+          duplicate: true,
+          orderNumber: existing.orderNumber,
+          orderId: String(existing._id),
+        });
+      }
+    }
+
     const product = await db
       .collection("products")
       .findOne({ _id: new ObjectId(listingId) });
@@ -68,7 +91,7 @@ export async function createOrder(req, res) {
       {
         $set: {
           quantity: remainingQty,
-          status: remainingQty <= 0 ? "sold" : product.status || "active",
+          status: remainingQty <= 0 ? "sold" : product.status || "approved",
           updatedAt: now,
         },
       }
@@ -77,6 +100,7 @@ export async function createOrder(req, res) {
     const orderNumber = `ORD-${Date.now().toString().slice(-6)}`;
     const unitPrice = Number(product.price || 0);
     const totalAmount = unitPrice * buyQty;
+    const isStripe = Boolean(stripeSessionId);
 
     const orderData = {
       orderNumber,
@@ -92,14 +116,17 @@ export async function createOrder(req, res) {
       },
       quantity: buyQty,
       buyerId: requesterId,
-      buyerName: req.user.name || "",
-      buyerEmail: req.user.email || "",
+      buyerName: customer?.name || req.user.name || "",
+      buyerEmail: customer?.email || req.user.email || "",
+      buyerPhone: customer?.phone || "",
+      buyerAddress: customer?.address || "",
       sellerId: String(product.sellerId || ""),
       sellerName: product.sellerName || "",
       sellerEmail: product.sellerEmail || "",
       amount: totalAmount,
-      paymentMethod: "mock",
+      paymentMethod: isStripe ? "stripe" : "mock",
       paymentStatus: "paid",
+      stripeSessionId: stripeSessionId ? String(stripeSessionId) : null,
       orderStatus: "placed",
       timeline: [{ status: "placed", at: now }],
       isReviewed: false,
@@ -109,7 +136,7 @@ export async function createOrder(req, res) {
 
     const result = await createOrderInDB(orderData);
 
-    // Mock Transaction তৈরি
+    // Transaction তৈরি
     const transactionId = `TXN-${Date.now().toString().slice(-6)}`;
     await db.collection("transactions").insertOne({
       transactionId,
@@ -122,8 +149,9 @@ export async function createOrder(req, res) {
       sellerName: orderData.sellerName,
       sellerEmail: orderData.sellerEmail,
       amount: totalAmount,
-      method: "mock",
+      method: isStripe ? "stripe" : "mock",
       status: "success",
+      stripeSessionId: orderData.stripeSessionId,
       createdAt: now,
     });
 
@@ -336,15 +364,18 @@ export async function refundOrder(req, res) {
           typeof product.quantity === "number" ? product.quantity : 0;
         const newQty = currentQty + restoreQty;
 
+        // sold হয়ে থাকলে আবার approved করে বিক্রয়যোগ্য করা
+        let newStatus = product.status;
+        if (product.status === "sold" && newQty > 0) {
+          newStatus = "approved";
+        }
+
         await db.collection("products").updateOne(
           { _id: new ObjectId(order.listingId) },
           {
             $set: {
               quantity: newQty,
-              status:
-                product.status === "sold" && newQty > 0
-                  ? "active"
-                  : product.status,
+              status: newStatus,
               updatedAt: new Date(),
             },
           }
